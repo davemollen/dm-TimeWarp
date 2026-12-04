@@ -1,0 +1,93 @@
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<>
+	a pset:Preset ;
+	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
+	rdfs:label "Back In Time" ;
+	lv2:port [
+		lv2:symbol "record" ;
+		pset:value 1
+	] , [
+		lv2:symbol "play" ;
+		pset:value 1
+	] , [
+		lv2:symbol "erase" ;
+		pset:value 0
+	] , [
+		lv2:symbol "scan" ;
+		pset:value 0.0
+	] , [
+		lv2:symbol "spray" ;
+		pset:value 0.0
+	] , [
+		lv2:symbol "freeze" ;
+		pset:value 0
+	] , [
+		lv2:symbol "stretch" ;
+		pset:value -1.0
+	] , [
+		lv2:symbol "size" ;
+		pset:value 1.0
+	] , [
+		lv2:symbol "density" ;
+		pset:value 1.0
+	] , [
+		lv2:symbol "stereo" ;
+		pset:value 0.0
+	] , [
+		lv2:symbol "detune" ;
+		pset:value 0
+	] , [
+		lv2:symbol "pitch" ;
+		pset:value 0
+	] , [
+		lv2:symbol "sample_mode" ;
+		pset:value 1
+	] , [
+		lv2:symbol "time" ;
+		pset:value 2000.0
+	] , [
+		lv2:symbol "length" ;
+		pset:value 1.0
+	] , [
+		lv2:symbol "highpass" ;
+		pset:value 20.0
+	] , [
+		lv2:symbol "lowpass" ;
+		pset:value 20000.0
+	] , [
+		lv2:symbol "recycle" ;
+		pset:value 0.0
+	] , [
+		lv2:symbol "feedback" ;
+		pset:value 1.0
+	] , [
+		lv2:symbol "attack" ;
+		pset:value 1.0
+	] , [
+		lv2:symbol "decay" ;
+		pset:value 5.0
+	] , [
+		lv2:symbol "sustain" ;
+		pset:value 1.0
+	] , [
+		lv2:symbol "release" ;
+		pset:value 5.0
+	] , [
+		lv2:symbol "midi_enabled" ;
+		pset:value 0
+	] , [
+		lv2:symbol "sync_position" ;
+		pset:value 0
+	] , [
+		lv2:symbol "voices" ;
+		pset:value 1
+	] , [
+		lv2:symbol "dry" ;
+		pset:value -70.0
+	] , [
+		lv2:symbol "wet" ;
+		pset:value 0.0
+	] .
