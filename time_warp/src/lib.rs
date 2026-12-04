@@ -165,6 +165,6 @@ impl TimeWarp {
       return 0.;
     }
     let feedback_signal = delay_out.mix(grains_out, recycle) * feedback;
-    self.filter.process(feedback_signal.clamp(-1., 1.))
+    self.filter.process(feedback_signal)
   }
 }
