@@ -2,30 +2,10 @@
 @prefix pset:  <http://lv2plug.in/ns/ext/presets#> .
 @prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
 
-<default-preset>
-    a pset:Preset ;
-    lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
-    rdfs:seeAlso <presets/default.ttl> .
-
-<presets/in_the_clouds.ttl>
-	a pset:Preset ;
-	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
-	rdfs:seeAlso <presets/in_the_clouds.ttl> .
-
 <presets/ascension.ttl>
 	a pset:Preset ;
 	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
 	rdfs:seeAlso <presets/ascension.ttl> .
-
-<presets/wormhole.ttl>
-	a pset:Preset ;
-	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
-	rdfs:seeAlso <presets/wormhole.ttl> .
-
-<presets/stardust.ttl>
-	a pset:Preset ;
-	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
-	rdfs:seeAlso <presets/stardust.ttl> .
 
 <presets/back_in_time.ttl>
 	a pset:Preset ;
@@ -37,10 +17,25 @@
 	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
 	rdfs:seeAlso <presets/back_to_the_future.ttl> .
 
+<default-preset>
+    a pset:Preset ;
+    lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
+    rdfs:seeAlso <presets/default.ttl> .
+
+<presets/in_the_clouds.ttl>
+	a pset:Preset ;
+	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
+	rdfs:seeAlso <presets/in_the_clouds.ttl> .
+
 <presets/slow_motion.ttl>
 	a pset:Preset ;
 	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
 	rdfs:seeAlso <presets/slow_motion.ttl> .
+
+<presets/stardust.ttl>
+	a pset:Preset ;
+	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
+	rdfs:seeAlso <presets/stardust.ttl> .
 
 <presets/telescope.ttl>
 	a pset:Preset ;
@@ -51,3 +46,8 @@
     a pset:Preset ;
     lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
     rdfs:seeAlso <presets/temporal_drift.ttl> .
+
+<presets/wormhole.ttl>
+	a pset:Preset ;
+	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
+	rdfs:seeAlso <presets/wormhole.ttl> .
