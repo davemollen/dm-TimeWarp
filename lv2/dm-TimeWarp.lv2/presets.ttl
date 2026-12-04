@@ -22,10 +22,10 @@
     lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
     rdfs:seeAlso <presets/default.ttl> .
 
-<presets/in_the_clouds.ttl>
+<presets/in_outer_space.ttl>
 	a pset:Preset ;
 	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
-	rdfs:seeAlso <presets/in_the_clouds.ttl> .
+	rdfs:seeAlso <presets/in_outer_space.ttl> .
 
 <presets/slow_motion.ttl>
 	a pset:Preset ;

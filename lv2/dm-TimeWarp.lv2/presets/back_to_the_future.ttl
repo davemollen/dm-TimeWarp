@@ -32,7 +32,7 @@
 		pset:value 0.1
 	] , [
 		lv2:symbol "density" ;
-		pset:value 8.0
+		pset:value 16.0
 	] , [
 		lv2:symbol "stereo" ;
 		pset:value 0.6
@@ -47,7 +47,7 @@
 		pset:value 1
 	] , [
 		lv2:symbol "time" ;
-		pset:value 4000.0
+		pset:value 3200.0
 	] , [
 		lv2:symbol "length" ;
 		pset:value 1.0

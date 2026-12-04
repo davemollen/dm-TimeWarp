@@ -59,7 +59,7 @@
 		pset:value 2300.0
 	] , [
 		lv2:symbol "recycle" ;
-		pset:value 0.47
+		pset:value 0.33
 	] , [
 		lv2:symbol "feedback" ;
 		pset:value 0.71
@@ -89,5 +89,5 @@
 		pset:value 0.0
 	] , [
 		lv2:symbol "wet" ;
-		pset:value -3.5
+		pset:value -6.0
 	] .
