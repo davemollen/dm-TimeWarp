@@ -14,7 +14,7 @@ pub enum Interpolation {
 pub struct DelayLine {
   buffer: Vec<f32>,
   write_pointer: usize,
-  sample_rate: f32,
+  sample_rate: f64,
   wrap: usize,
 }
 
@@ -24,7 +24,7 @@ impl DelayLine {
     Self {
       buffer: vec![0.0; size],
       write_pointer: 0,
-      sample_rate,
+      sample_rate: sample_rate as f64,
       wrap: size - 1,
     }
   }
@@ -34,7 +34,7 @@ impl DelayLine {
     self.write_pointer = 0;
   }
 
-  pub fn read(&self, time: f32, interp: Interpolation) -> f32 {
+  pub fn read(&self, time: f64, interp: Interpolation) -> f32 {
     match interp {
       Interpolation::Step => self.step_interp(time),
       Interpolation::Linear => self.linear_interp(time),
@@ -61,42 +61,42 @@ impl DelayLine {
     self.buffer.len()
   }
 
-  fn step_interp(&self, time: f32) -> f32 {
+  fn step_interp(&self, time: f64) -> f32 {
     let read_pointer =
-      (self.write_pointer + self.buffer.len()) as f32 - (self.mstosamps(time) - 0.5).max(1.);
+      (self.write_pointer + self.buffer.len()) as f64 - (self.mstosamps(time) - 0.5).max(1.);
     let index = read_pointer.trunc() as usize;
 
     self.buffer[index & self.wrap]
   }
 
-  fn linear_interp(&self, time: f32) -> f32 {
+  fn linear_interp(&self, time: f64) -> f32 {
     let read_pointer =
-      (self.write_pointer + self.buffer.len()) as f32 - self.mstosamps(time).max(1.);
+      (self.write_pointer + self.buffer.len()) as f64 - self.mstosamps(time).max(1.);
     let rounded_read_pointer = read_pointer.trunc();
     let mix = read_pointer - rounded_read_pointer;
     let index = rounded_read_pointer as usize;
 
     let x = self.buffer[index & self.wrap];
     let y = self.buffer[index + 1 & self.wrap];
-    x + (y - x) * mix
+    x + (y - x) * mix as f32
   }
 
-  fn cosine_interp(&self, time: f32) -> f32 {
+  fn cosine_interp(&self, time: f64) -> f32 {
     let read_pointer =
-      (self.write_pointer + self.buffer.len()) as f32 - self.mstosamps(time).max(1.);
+      (self.write_pointer + self.buffer.len()) as f64 - self.mstosamps(time).max(1.);
     let rounded_read_pointer = read_pointer.trunc();
     let mix = read_pointer - rounded_read_pointer;
     let index = rounded_read_pointer as usize;
 
-    let cosine_mix = (1. - (mix * PI).cos()) / 2.;
+    let cosine_mix = ((1. - (mix * PI as f64).cos()) / 2.) as f32;
     let x = self.buffer[index & self.wrap];
     let y = self.buffer[index + 1 & self.wrap];
     x + (y - x) * cosine_mix
   }
 
-  fn cubic_interp(&self, time: f32) -> f32 {
+  fn cubic_interp(&self, time: f64) -> f32 {
     let read_pointer =
-      (self.write_pointer + self.buffer.len()) as f32 - self.mstosamps(time).max(2.);
+      (self.write_pointer + self.buffer.len()) as f64 - self.mstosamps(time).max(2.);
     let rounded_read_pointer = read_pointer.trunc();
     let mix = read_pointer - rounded_read_pointer;
     let index = rounded_read_pointer as usize;
@@ -106,6 +106,7 @@ impl DelayLine {
     let y = self.buffer[index + 2 & self.wrap];
     let z = self.buffer[index + 3 & self.wrap];
 
+    let mix = mix as f32;
     let a1 = 1. + mix;
     let aa = mix * a1;
     let b = 1. - mix;
@@ -118,9 +119,9 @@ impl DelayLine {
     w * fw + x * fx + y * fy + z * fz
   }
 
-  fn spline_interp(&self, time: f32) -> f32 {
+  fn spline_interp(&self, time: f64) -> f32 {
     let read_pointer =
-      (self.write_pointer + self.buffer.len()) as f32 - self.mstosamps(time).max(2.);
+      (self.write_pointer + self.buffer.len()) as f64 - self.mstosamps(time).max(2.);
     let rounded_read_pointer = read_pointer.trunc();
     let mix = read_pointer - rounded_read_pointer;
     let index = rounded_read_pointer as usize;
@@ -130,6 +131,7 @@ impl DelayLine {
     let y = self.buffer[index + 2 & self.wrap];
     let z = self.buffer[index + 3 & self.wrap];
 
+    let mix = mix as f32;
     let c0 = x;
     let c1 = (0.5) * (y - w);
     let c2 = w - (2.5) * x + y + y - (0.5) * z;
@@ -137,7 +139,7 @@ impl DelayLine {
     ((c3 * mix + c2) * mix + c1) * mix + c0
   }
 
-  fn mstosamps(&self, time: f32) -> f32 {
+  fn mstosamps(&self, time: f64) -> f64 {
     time * 0.001 * self.sample_rate
   }
 }

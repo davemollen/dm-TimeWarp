@@ -152,7 +152,7 @@ impl TimeWarp {
   ) {
     let input = input.0 + input.1;
     let grains_out = grains_out.0 + grains_out.1;
-    let delay_out = self.delay_line.read(time, Interpolation::Linear);
+    let delay_out = self.delay_line.read(time as f64, Interpolation::Linear);
     let feedback = self.get_feedback(delay_out, grains_out, recycle, feedback);
     let delay_in = self
       .mix

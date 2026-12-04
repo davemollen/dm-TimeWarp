@@ -98,8 +98,8 @@ impl Grain {
     position_a_fade: f32,
     position_b_fade: f32,
   ) -> f32 {
-    let time_a = (position_a * time) as f32;
-    let time_b = (position_b * time) as f32;
+    let time_a = position_a * time;
+    let time_b = position_b * time;
 
     delay_line
         .read(time_a, Interpolation::Linear)
