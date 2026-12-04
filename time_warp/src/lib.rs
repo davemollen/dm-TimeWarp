@@ -30,7 +30,7 @@ const FADE_TIME: f64 = 5.;
 pub const MIN_DELAY_TIME: f32 = 10.; // double of FADE_TIME
 const MAX_DELAY_TIME: f32 = 60000.;
 pub const MIN_DENSITY: f64 = 1.;
-pub const MAX_DENSITY: f64 = 8.;
+pub const MAX_DENSITY: f64 = 16.;
 pub const CENTER_GRAIN_DURATION: f32 = 500.;
 pub const MAX_VOICE_COUNT: usize = 8;
 
