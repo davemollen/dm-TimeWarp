@@ -5,7 +5,7 @@
 <>
 	a pset:Preset ;
 	lv2:appliesTo <https://github.com/davemollen/dm-TimeWarp> ;
-	rdfs:label "In Outer Space" ;
+	rdfs:label "In The Clouds" ;
 	lv2:port [
 		lv2:symbol "record" ;
 		pset:value 1
