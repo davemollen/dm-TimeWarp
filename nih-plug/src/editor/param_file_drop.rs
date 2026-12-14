@@ -1,8 +1,10 @@
-use crate::{worker::WorkerRequest, DmTimeWarp};
-use nih_plug::prelude::AsyncExecutor;
 use nih_plug_vizia::vizia::{icons::ICON_CHEVRON_DOWN, prelude::*};
 use rfd::FileDialog;
-use std::path::PathBuf;
+use std::{
+  path::PathBuf,
+  sync::{Arc, Mutex},
+};
+use time_warp::WorkerRequest;
 
 enum ParamFileDropEvent {
   PickFileFromDialog,
@@ -10,20 +12,26 @@ enum ParamFileDropEvent {
 }
 
 pub struct ParamFileDrop {
-  async_executor: AsyncExecutor<DmTimeWarp>,
+  worker_sender: crossbeam_channel::Sender<WorkerRequest>,
+  file_path: Arc<Mutex<String>>,
 }
 
 impl ParamFileDrop {
   pub fn new<L>(
     cx: &mut Context,
-    async_executor: AsyncExecutor<DmTimeWarp>,
+    worker_sender: crossbeam_channel::Sender<WorkerRequest>,
+    file_path: Arc<Mutex<String>>,
     lens: L,
     label_text: String,
   ) -> Handle<'_, Self>
   where
     L: Lens<Target = String>,
   {
-    Self { async_executor }.build(cx, |cx| {
+    Self {
+      worker_sender,
+      file_path,
+    }
+    .build(cx, |cx| {
       VStack::new(cx, |cx| {
         Label::new(cx, &label_text)
           .font_size(11.0)
@@ -70,12 +78,12 @@ impl View for ParamFileDrop {
   fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
     event.map(|param_event, meta| match param_event {
       ParamFileDropEvent::SetFilePath(path_buf) => {
+        let file_path = path_buf.to_string_lossy().into_owned();
+        *self.file_path.lock().unwrap() = file_path.clone();
         self
-          .async_executor
-          .execute_background(WorkerRequest::LoadFile(
-            path_buf.to_string_lossy().into_owned(),
-            true,
-          ));
+          .worker_sender
+          .try_send(WorkerRequest::LoadFile(file_path))
+          .ok();
 
         meta.consume();
       }

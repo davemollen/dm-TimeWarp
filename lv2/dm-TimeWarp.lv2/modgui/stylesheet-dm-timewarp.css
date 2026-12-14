@@ -408,6 +408,14 @@
     cursor:pointer;
 }
 
+.mod-pedal{{{cns}}} .mod-enumerated .mod-enumerated-list > [mod-role="enumeration-option"] {
+    height: 28px;
+    line-height: unset;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-wrap-mode: nowrap;
+}
+
 /* = TABS
 ================================================ */
 .mod-pedal{{{cns}}} .mod-tabs-container {

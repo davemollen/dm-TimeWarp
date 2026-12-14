@@ -5,6 +5,7 @@ mod mix;
 mod notes;
 mod params;
 mod voices;
+mod worker;
 pub mod shared {
   pub mod delta;
   pub mod float_ext;
@@ -12,18 +13,17 @@ pub mod shared {
   pub mod phasor;
   pub mod tuple_ext;
 }
-mod audio_file_processor;
 
 use {
   crate::shared::tuple_ext::TupleExt, filter::Filter, mix::Mix, notes::Note, params::Smoother,
-  shared::float_ext::FloatExt, voices::Voices,
+  shared::float_ext::FloatExt, voices::Voices, worker::Worker,
 };
 pub use {
-  audio_file_processor::{AudioFileData, AudioFileProcessor},
   bypass::Bypass,
   delay_line::{DelayLine, Interpolation},
   notes::Notes,
   params::{Params, SampleMode},
+  worker::{WorkerRequest, WorkerResponse},
 };
 
 const FADE_TIME: f64 = 5.;
@@ -39,24 +39,42 @@ pub struct TimeWarp {
   voices: Voices,
   filter: Filter,
   mix: Mix,
+  worker: Worker,
 }
 
 impl TimeWarp {
   pub fn new(sample_rate: f32) -> Self {
+    let delay_line = DelayLine::new(
+      (sample_rate * (MAX_DELAY_TIME + FADE_TIME as f32) / 1000.) as usize,
+      sample_rate,
+    );
+    let delay_line_size = delay_line.get_size();
+    let worker = Worker::new(sample_rate, delay_line_size);
+
     Self {
-      delay_line: DelayLine::new(
-        (sample_rate * (MAX_DELAY_TIME + FADE_TIME as f32) / 1000.) as usize,
-        sample_rate,
-      ),
+      delay_line,
       voices: Voices::new(sample_rate),
       filter: Filter::new(sample_rate),
       mix: Mix::new(),
+      worker,
     }
+  }
+
+  pub fn reinitialize(&mut self, sample_rate: f32) {
+    self.delay_line = DelayLine::new(
+      (sample_rate * (MAX_DELAY_TIME + FADE_TIME as f32) / 1000.) as usize,
+      sample_rate,
+    );
+    let delay_line_size = self.delay_line.get_size();
+    self.voices = Voices::new(sample_rate);
+    self.filter = Filter::new(sample_rate);
+    self.mix = Mix::new();
+    self.worker.reconfigure(sample_rate, delay_line_size);
   }
 
   pub fn reset(&mut self, should_reset_delay_line: bool) {
     if should_reset_delay_line {
-      self.delay_line.reset();
+      self.worker.tx_to_worker.try_send(WorkerRequest::Reset).ok();
     }
     self.voices.reset();
     self.filter.reset();
@@ -128,13 +146,26 @@ impl TimeWarp {
     output
   }
 
-  pub fn get_delay_line_size(&self) -> usize {
-    self.delay_line.get_size()
+  pub fn load_file(&self, file_path: String) {
+    self
+      .worker
+      .tx_to_worker
+      .try_send(WorkerRequest::LoadFile(file_path))
+      .ok();
   }
 
-  pub fn set_delay_line_values(&mut self, values: Vec<f32>, write_pointer_index: usize) {
-    self.delay_line.set_values(values);
-    self.delay_line.set_write_pointer(write_pointer_index);
+  pub fn worker_sender(&self) -> crossbeam_channel::Sender<WorkerRequest> {
+    self.worker.tx_to_worker.clone()
+  }
+
+  pub fn handle_worker_response(&mut self, params: &mut Params) {
+    self
+      .worker
+      .handle_response_data(params, &mut self.delay_line);
+  }
+
+  pub fn erase_delay_line(&self) {
+    self.worker.tx_to_worker.try_send(WorkerRequest::Reset).ok();
   }
 
   pub fn get_filter(&mut self) -> &mut Filter {

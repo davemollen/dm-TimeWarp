@@ -1,10 +1,8 @@
 mod events;
 mod state;
-mod worker;
 use lv2::prelude::*;
 use std::string::String;
 use time_warp::{Bypass, Notes, Params, SampleMode, TimeWarp};
-use worker::*;
 
 #[derive(PortCollection)]
 struct Ports {
@@ -50,11 +48,6 @@ struct InitFeatures<'a> {
   map: LV2Map<'a>,
 }
 
-#[derive(FeatureCollection)]
-struct AudioFeatures<'a> {
-  schedule: Schedule<'a, DmTimeWarp>,
-}
-
 #[uri("https://github.com/davemollen/dm-TimeWarp#sample")]
 struct Sample;
 
@@ -77,19 +70,12 @@ struct DmTimeWarp {
   notes: Notes,
   activated: bool,
   worker_is_initialized: bool,
-  worker_is_finished: bool,
   file_path: String,
   time_stamp: i64,
-  sample_rate: f32,
 }
 
 impl DmTimeWarp {
-  pub fn set_param_values(
-    &mut self,
-    ports: &mut Ports,
-    features: &mut AudioFeatures,
-    sample_count: u32,
-  ) {
+  pub fn set_param_values(&mut self, ports: &mut Ports, sample_count: u32) {
     self.params.set(
       ports.record.get() == 1.,
       ports.play.get() == 1.,
@@ -131,12 +117,7 @@ impl DmTimeWarp {
     if self.params.should_erase_buffer() {
       self.file_path = "".to_string();
       self.write_set_file(ports);
-      features
-        .schedule
-        .schedule_work(WorkRequest::FlushBuffer(
-          self.time_warp.get_delay_line_size(),
-        ))
-        .ok();
+      self.time_warp.erase_delay_line();
     }
 
     if self.params.should_remove_notes() {
@@ -150,7 +131,7 @@ impl DmTimeWarp {
 impl Plugin for DmTimeWarp {
   type Ports = Ports;
   type InitFeatures = InitFeatures<'static>;
-  type AudioFeatures = AudioFeatures<'static>;
+  type AudioFeatures = ();
 
   fn new(plugin_info: &PluginInfo, features: &mut Self::InitFeatures) -> Option<Self> {
     let sample_rate = plugin_info.sample_rate() as f32;
@@ -163,31 +144,18 @@ impl Plugin for DmTimeWarp {
       notes: Notes::new(),
       activated: false,
       worker_is_initialized: false,
-      worker_is_finished: false,
       file_path: "".to_string(),
       time_stamp: 0,
-      sample_rate,
     })
   }
 
-  fn run(&mut self, ports: &mut Ports, features: &mut Self::AudioFeatures, sample_count: u32) {
+  fn run(&mut self, ports: &mut Ports, _features: &mut Self::AudioFeatures, sample_count: u32) {
     if self.activated && !self.worker_is_initialized {
-      if !self.file_path.is_empty() {
-        features
-          .schedule
-          .schedule_work(WorkRequest::LoadFile(
-            self.file_path.to_string(),
-            self.sample_rate,
-            self.time_warp.get_delay_line_size(),
-          ))
-          .ok();
+      let file_path = self.file_path.to_string();
+      if !file_path.is_empty() {
+        self.time_warp.load_file(self.file_path.to_string());
       }
       self.worker_is_initialized = true;
-      return;
-    }
-    if self.worker_is_finished {
-      self.write_set_file(ports);
-      self.worker_is_finished = false;
     }
 
     self.bypass.set_enabled(ports.enabled.get() == 0., || {
@@ -206,8 +174,9 @@ impl Plugin for DmTimeWarp {
       return;
     }
 
-    self.set_param_values(ports, features, sample_count);
-    self.handle_events(ports, features);
+    self.time_warp.handle_worker_response(&mut self.params);
+    self.set_param_values(ports, sample_count);
+    self.handle_events(ports);
 
     let input_channels = ports.input_left.iter().zip(ports.input_right.iter());
     let output_channels = ports.output_left.iter().zip(ports.output_right.iter());
@@ -225,7 +194,7 @@ impl Plugin for DmTimeWarp {
   }
 
   fn extension_data(uri: &Uri) -> Option<&'static dyn std::any::Any> {
-    match_extensions!(uri, StateDescriptor<Self>, WorkerDescriptor<Self>)
+    match_extensions!(uri, StateDescriptor<Self>)
   }
 
   fn activate(&mut self, _features: &mut Self::InitFeatures) {

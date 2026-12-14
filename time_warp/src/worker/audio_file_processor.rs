@@ -238,7 +238,9 @@ impl AudioFileProcessor {
 mod tests {
   use crate::{
     assert_approximately_eq,
-    audio_file_processor::{fade_in_out::FadeInOut, AudioFileProcessingError, AudioFileProcessor},
+    worker::audio_file_processor::{
+      fade_in_out::FadeInOut, AudioFileProcessingError, AudioFileProcessor,
+    },
     FADE_TIME,
   };
   use std::path::Path;

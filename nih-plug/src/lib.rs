@@ -1,12 +1,10 @@
 mod editor;
 mod time_warp_parameters;
-mod worker;
 use {
   nih_plug::prelude::*,
   std::sync::{atomic::Ordering, Arc},
-  time_warp::{AudioFileData, Notes, Params as ProcessParams, SampleMode, TimeWarp},
+  time_warp::{Notes, Params as ProcessParams, SampleMode, TimeWarp},
   time_warp_parameters::{SampleMode as ParamSampleMode, TimeWarpParameters},
-  worker::{Worker, WorkerRequest, WorkerResponseData},
 };
 
 pub struct DmTimeWarp {
@@ -14,7 +12,6 @@ pub struct DmTimeWarp {
   time_warp: TimeWarp,
   process_params: ProcessParams,
   notes: Notes,
-  worker: Worker,
 }
 
 impl Default for DmTimeWarp {
@@ -25,14 +22,9 @@ impl Default for DmTimeWarp {
 
     Self {
       params: params.clone(),
-      time_warp: TimeWarp::new(sample_rate),
+      time_warp,
       process_params: ProcessParams::new(sample_rate),
       notes: Notes::new(),
-      worker: Worker::new(
-        sample_rate,
-        params.file_path.clone(),
-        time_warp.get_delay_line_size(),
-      ),
     }
   }
 }
@@ -79,7 +71,7 @@ impl DmTimeWarp {
 
     if self.process_params.should_erase_buffer() {
       *self.params.file_path.lock().unwrap() = "".to_string();
-      context.execute_background(WorkerRequest::FlushBuffer);
+      self.time_warp.erase_delay_line();
     }
 
     if self.process_params.should_remove_notes() {
@@ -176,18 +168,18 @@ impl Plugin for DmTimeWarp {
   const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
   const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
-  type BackgroundTask = WorkerRequest;
+  type BackgroundTask = ();
   type SysExMessage = ();
 
   fn params(&self) -> Arc<dyn Params> {
     self.params.clone()
   }
 
-  fn editor(&mut self, async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+  fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
     editor::create(
       self.params.clone(),
       self.params.editor_state.clone(),
-      async_executor,
+      self.time_warp.worker_sender(),
     )
   }
 
@@ -195,18 +187,16 @@ impl Plugin for DmTimeWarp {
     &mut self,
     _audio_io_layout: &AudioIOLayout,
     buffer_config: &BufferConfig,
-    context: &mut impl InitContext<Self>,
+    _context: &mut impl InitContext<Self>,
   ) -> bool {
-    self.time_warp = TimeWarp::new(buffer_config.sample_rate);
+    self.time_warp.reinitialize(buffer_config.sample_rate);
     self.process_params = ProcessParams::new(buffer_config.sample_rate);
-    self.worker.initialize(
-      buffer_config.sample_rate,
-      self.time_warp.get_delay_line_size(),
-    );
-    context.execute(WorkerRequest::LoadFile(
-      self.params.file_path.lock().unwrap().clone(),
-      false,
-    ));
+    let file_path = self.params.file_path.lock().unwrap().clone();
+    if !file_path.is_empty() {
+      self
+        .time_warp
+        .load_file(self.params.file_path.lock().unwrap().clone());
+    }
 
     true
   }
@@ -219,14 +209,6 @@ impl Plugin for DmTimeWarp {
     self.process_params.reset();
   }
 
-  fn task_executor(&mut self) -> TaskExecutor<Self> {
-    let worker = self.worker.clone();
-
-    Box::new(move |task| {
-      worker.handle_task(task);
-    })
-  }
-
   fn process(
     &mut self,
     buffer: &mut Buffer,
@@ -236,25 +218,9 @@ impl Plugin for DmTimeWarp {
     self.set_param_values(buffer.samples(), context);
     self.process_midi_events(context);
     self.update_max_size_param();
-
-    if let Some(worker_response_data) = self.worker.try_receive_data() {
-      match worker_response_data {
-        WorkerResponseData::LoadFile(AudioFileData {
-          samples,
-          duration_in_samples,
-          duration_in_ms,
-        }) => {
-          self
-            .time_warp
-            .set_delay_line_values(samples, duration_in_samples);
-          self.process_params.set_file_duration(duration_in_ms);
-          self.process_params.reset_playback();
-        }
-        WorkerResponseData::FlushBuffer(samples) => {
-          self.time_warp.set_delay_line_values(samples, 0);
-        }
-      }
-    }
+    self
+      .time_warp
+      .handle_worker_response(&mut self.process_params);
 
     buffer.iter_samples().for_each(|mut channel_samples| {
       let channel_iterator = &mut channel_samples.iter_mut();

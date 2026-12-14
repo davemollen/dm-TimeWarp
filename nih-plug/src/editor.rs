@@ -11,10 +11,9 @@ use {
   crate::{
     editor::param_knob::ParamKnobHandle,
     time_warp_parameters::{SampleMode, TimeWarpParameters},
-    DmTimeWarp,
   },
   assets::{register_roboto, register_roboto_bold, ROBOTO_FONT_NAME},
-  nih_plug::prelude::{AsyncExecutor, Editor, Enum},
+  nih_plug::prelude::{Editor, Enum},
   nih_plug_vizia::{
     create_vizia_editor,
     vizia::{image, prelude::*},
@@ -47,7 +46,7 @@ pub(crate) fn default_state() -> Arc<ViziaState> {
 pub(crate) fn create(
   params: Arc<TimeWarpParameters>,
   editor_state: Arc<ViziaState>,
-  async_executor: AsyncExecutor<DmTimeWarp>,
+  worker_sender: crossbeam_channel::Sender<time_warp::WorkerRequest>,
 ) -> Option<Box<dyn Editor>> {
   create_vizia_editor(editor_state, ViziaTheming::Custom, move |cx, _| {
     register_roboto(cx);
@@ -131,7 +130,8 @@ pub(crate) fn create(
           HStack::new(cx, |cx| {
             ParamFileDrop::new(
               cx,
-              async_executor.clone(),
+              worker_sender.clone(),
+              params.file_path.clone(),
               Data::params.map(|p| p.file_path.lock().unwrap().clone()),
               "Sample".to_string(),
             )

@@ -1,11 +1,11 @@
 use {
-  crate::{worker::WorkRequest, AudioFeatures, DmTimeWarp, Ports},
+  crate::{DmTimeWarp, Ports},
   lv2::prelude::*,
   wmidi::MidiMessage,
 };
 
 impl DmTimeWarp {
-  pub fn handle_events(&mut self, ports: &mut Ports, features: &mut AudioFeatures) {
+  pub fn handle_events(&mut self, ports: &mut Ports) {
     let control_sequence = match ports
       .control
       .read(self.urids.atom.sequence, self.urids.unit.beat)
@@ -17,7 +17,7 @@ impl DmTimeWarp {
     for (time_stamp, atom) in control_sequence {
       self.time_stamp = time_stamp.as_frames().unwrap_or(0);
       self.read_patch_get_events(atom, ports);
-      self.read_patch_set_events(atom, features);
+      self.read_patch_set_events(atom);
       if self.params.midi_enabled {
         self.read_midi_events(atom);
       }
@@ -56,11 +56,7 @@ impl DmTimeWarp {
     path_value_writer.append(&self.file_path).unwrap();
   }
 
-  fn read_patch_set_events(
-    &mut self,
-    atom: UnidentifiedAtom<'static>,
-    features: &mut AudioFeatures,
-  ) {
+  fn read_patch_set_events(&mut self, atom: UnidentifiedAtom<'static>) {
     let mut should_read_patch_value = false;
 
     let (object_header, object_reader) = match atom.read(self.urids.atom.object, ()) {
@@ -83,14 +79,7 @@ impl DmTimeWarp {
             .map(|path| path.to_string())
             .unwrap();
 
-          features
-            .schedule
-            .schedule_work(WorkRequest::LoadFile(
-              self.file_path.to_string(),
-              self.sample_rate,
-              self.time_warp.get_delay_line_size(),
-            ))
-            .ok();
+          self.time_warp.load_file(self.file_path.to_string());
         }
       }
     };

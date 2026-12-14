@@ -8,4 +8,5 @@ edition = "2021"
 fastrand = "2.5.0"
 rubato = "3.0.0"
 symphonia = { version = "0.6.0", features = ["all"] }
+crossbeam-channel = "0.5.17"
 thiserror = "2.0.18"

@@ -49,8 +49,8 @@ impl DelayLine {
     self.write_pointer = self.write_pointer + 1 & self.wrap;
   }
 
-  pub fn set_values(&mut self, mut values: Vec<f32>) {
-    mem::swap(&mut self.buffer, &mut values);
+  pub fn set_values(&mut self, values: Vec<f32>) -> Vec<f32> {
+    mem::replace(&mut self.buffer, values)
   }
 
   pub fn set_write_pointer(&mut self, index: usize) {

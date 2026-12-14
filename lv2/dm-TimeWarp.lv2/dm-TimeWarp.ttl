@@ -12,7 +12,6 @@
 @prefix state: 	<http://lv2plug.in/ns/ext/state#> .
 @prefix units: 	<http://lv2plug.in/ns/extensions/units#> .
 @prefix urid: 	<http://lv2plug.in/ns/ext/urid#> .
-@prefix work:   <http://lv2plug.in/ns/ext/worker#> .
 
 <https://github.com/davemollen/dm-TimeWarp#sample>
 	a lv2:Parameter ;
@@ -33,14 +32,14 @@
 	mod:label "TimeWarp" ;
 	lv2:minorVersion 1 ;
 	lv2:microVersion 3 ;
-	lv2:requiredFeature urid:map, work:schedule ;
+	lv2:requiredFeature urid:map ;
 	lv2:optionalFeature lv2:hardRTCapable,
 		state:loadDefaultState ,
 		state:makePath,
 		state:mapPath, 
 		state:freePath,
 		state:threadSafeRestore ;
-	lv2:extensionData state:interface, work:interface ;
+	lv2:extensionData state:interface ;
 	patch:writable <https://github.com/davemollen/dm-TimeWarp#sample> ;
 	lv2:port [
 		a lv2:InputPort, lv2:ControlPort ;
