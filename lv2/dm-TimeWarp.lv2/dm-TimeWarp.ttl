@@ -32,7 +32,7 @@
 	mod:brand "DM" ;
 	mod:label "TimeWarp" ;
 	lv2:minorVersion 1 ;
-	lv2:microVersion 2 ;
+	lv2:microVersion 3 ;
 	lv2:requiredFeature urid:map, work:schedule ;
 	lv2:optionalFeature lv2:hardRTCapable,
 		state:loadDefaultState ,
