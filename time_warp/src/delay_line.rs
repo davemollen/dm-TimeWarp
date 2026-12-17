@@ -29,11 +29,6 @@ impl DelayLine {
     }
   }
 
-  pub fn reset(&mut self) {
-    self.buffer.fill(0.);
-    self.write_pointer = 0;
-  }
-
   pub fn read(&self, time: f64, interp: Interpolation) -> f32 {
     match interp {
       Interpolation::Step => self.step_interp(time),
