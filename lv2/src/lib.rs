@@ -179,18 +179,20 @@ impl Plugin for DmTimeWarp {
     self.handle_events(ports);
 
     let input_channels = ports.input_left.iter().zip(ports.input_right.iter());
-    let output_channels = ports.output_left.iter().zip(ports.output_right.iter());
-    for ((input_left, input_right), (output_left, output_right)) in
-      input_channels.zip(output_channels)
-    {
-      let dry = (input_left.get(), input_right.get());
-      let wet = self
-        .time_warp
-        .process(dry, &mut self.params, &mut self.notes.get_notes());
-      let output = self.bypass.process(dry, wet);
-      output_left.set(output.0);
-      output_right.set(output.1);
-    }
+    let mut output_channels = ports.output_left.iter().zip(ports.output_right.iter());
+    let bypass = &mut self.bypass;
+    self.time_warp.process_block(
+      input_channels.map(|(left, right)| (left.get(), right.get())),
+      |dry, wet| {
+        if let Some((output_left, output_right)) = output_channels.next() {
+          let output = bypass.process(dry, wet);
+          output_left.set(output.0);
+          output_right.set(output.1);
+        }
+      },
+      &mut self.params,
+      self.notes.get_notes(),
+    );
   }
 
   fn extension_data(uri: &Uri) -> Option<&'static dyn std::any::Any> {

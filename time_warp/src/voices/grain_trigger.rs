@@ -19,13 +19,18 @@ impl GrainTrigger {
     self.delta.reset();
   }
 
-  pub fn process(&mut self, grain_duration: f64, density: f64, reset: bool) -> bool {
+  pub fn process(&mut self, freq: f64, reset: bool) -> bool {
     if reset {
       self.phasor.reset();
       self.delta.reset();
       return true;
     }
-    let phase = self.phasor.process(1000. / grain_duration * density);
+    let phase = self.phasor.process(freq);
     self.delta.process(phase) < 0.
+  }
+
+  /// Skips `steps` samples; false if one of them triggers a grain
+  pub fn try_advance(&mut self, freq: f64, steps: usize) -> bool {
+    (0..steps).all(|_| !self.process(freq, false))
   }
 }

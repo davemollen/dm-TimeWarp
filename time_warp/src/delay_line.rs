@@ -39,6 +39,34 @@ impl DelayLine {
     }
   }
 
+  /// Can N samples be read together, or is one of them only written while they are played?
+  pub fn has_chunk<const N: usize>(&self, time: f64, step: f64) -> bool {
+    let start = self.mstosamps(time);
+    let end = start + self.mstosamps(step) * (N - 1) as f64;
+    start.min(end) >= (N + 1) as f64 && start.max(end) < self.buffer.len() as f64
+  }
+
+  /// N reads with linear interpolation: `time` is the first, in ms, and moves by `step` every sample
+  #[inline(always)]
+  pub fn read_chunk<const N: usize>(&self, time: f64, step: f64) -> [f32; N] {
+    // 32.32 fixed point
+    const ONE: f64 = 4294967296.;
+    let start = (self.write_pointer + self.buffer.len()) as f64 - self.mstosamps(time).max(1.);
+    let mut pointer = (start * ONE) as u64;
+    let increment = ((1. - self.mstosamps(step)) * ONE) as i64 as u64;
+    let buffer = &self.buffer[..];
+    let wrap = buffer.len() - 1;
+    let (mut x, mut y, mut mix) = ([0.; N], [0.; N], [0.; N]);
+    for i in 0..N {
+      let index = (pointer >> 32) as usize;
+      x[i] = buffer[index & wrap];
+      y[i] = buffer[(index + 1) & wrap];
+      mix[i] = ((pointer as u32) >> 8) as i32 as f32 * (1. / 16777216.);
+      pointer = pointer.wrapping_add(increment);
+    }
+    std::array::from_fn(|i| x[i] + (y[i] - x[i]) * mix[i])
+  }
+
   pub fn write(&mut self, value: f32) {
     self.buffer[self.write_pointer] = value;
     self.write_pointer = self.write_pointer + 1 & self.wrap;
@@ -65,15 +93,7 @@ impl DelayLine {
   }
 
   fn linear_interp(&self, time: f64) -> f32 {
-    let read_pointer =
-      (self.write_pointer + self.buffer.len()) as f64 - self.mstosamps(time).max(1.);
-    let rounded_read_pointer = read_pointer.trunc();
-    let mix = read_pointer - rounded_read_pointer;
-    let index = rounded_read_pointer as usize;
-
-    let x = self.buffer[index & self.wrap];
-    let y = self.buffer[index + 1 & self.wrap];
-    x + (y - x) * mix as f32
+    self.read_chunk::<1>(time, 0.)[0]
   }
 
   fn cosine_interp(&self, time: f64) -> f32 {

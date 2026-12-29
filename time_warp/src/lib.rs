@@ -20,7 +20,7 @@ use {
 };
 pub use {
   bypass::Bypass,
-  delay_line::{DelayLine, Interpolation},
+  delay_line::DelayLine,
   notes::Notes,
   params::{Params, SampleMode},
   worker::{WorkerRequest, WorkerResponse},
@@ -33,6 +33,8 @@ pub const MIN_DENSITY: f64 = 1.;
 pub const MAX_DENSITY: f64 = 16.;
 pub const CENTER_GRAIN_DURATION: f32 = 500.;
 pub const MAX_VOICE_COUNT: usize = 8;
+/// Samples worked out together while nothing changes
+pub(crate) const CHUNK: usize = 16;
 
 pub struct TimeWarp {
   delay_line: DelayLine,
@@ -133,17 +135,95 @@ impl TimeWarp {
       should_reset_playback,
       start_offset_phase,
     );
-    let gain_compensation = if grains_gain == 0. {
-      0.
-    } else {
-      grains_gain.recip().sqrt()
-    };
-    let grains_out = grains_out.multiply(playback_gain * gain_compensation);
-    self.write_to_delay(input, time, grains_out, recycle, feedback, recording_gain);
-    let output = input.multiply(dry).add(grains_out.multiply(wet));
+    let output = self.mix_output(
+      &[input],
+      ([grains_out.0], [grains_out.1]),
+      [grains_gain],
+      time,
+      recording_gain,
+      playback_gain,
+      recycle,
+      feedback,
+      dry,
+      wet,
+    )[0];
     params.settle();
 
     output
+  }
+
+  /// process() for a whole block: CHUNK samples at a time where it can, one by one where it cannot.
+  /// `output` gets each input sample with its result.
+  pub fn process_block(
+    &mut self,
+    input: impl Iterator<Item = (f32, f32)>,
+    mut output: impl FnMut((f32, f32), (f32, f32)),
+    params: &mut Params,
+    notes: &mut Vec<Note>,
+  ) {
+    let mut chunk = [(0., 0.); CHUNK];
+    let mut filled = 0;
+    for sample in input {
+      chunk[filled] = sample;
+      filled += 1;
+      if filled == CHUNK {
+        filled = 0;
+        match self.process_chunk(&chunk, params) {
+          Some(result) => (0..CHUNK).for_each(|i| output(chunk[i], result[i])),
+          None => {
+            for sample in chunk {
+              output(sample, self.process(sample, params, notes));
+            }
+          }
+        }
+      }
+    }
+    for sample in &chunk[..filled] {
+      output(*sample, self.process(*sample, params, notes));
+    }
+  }
+
+  /// process() for CHUNK samples. None, with nothing changed, if something moves, starts or ends.
+  fn process_chunk(
+    &mut self,
+    input: &[(f32, f32); CHUNK],
+    params: &Params,
+  ) -> Option<[(f32, f32); CHUNK]> {
+    if params.midi_enabled || params.should_reset_playback || params.should_reset_start_offset {
+      return None;
+    }
+    let density = params.density.settled()?;
+    let recording_gain = params.recording_gain.settled()?;
+    let playback_gain = params.playback_gain.settled()?;
+    let time = params.time.settled()?;
+    let recycle = params.recycle.settled()?;
+    let feedback = params.feedback.settled()?;
+    let dry = params.dry.settled()?;
+    let wet = params.wet.settled()?;
+    if !self.delay_line.has_chunk::<CHUNK>(time as f64, 0.) {
+      return None;
+    }
+
+    let (grains_out, grains_gain) = self.voices.process_chunk(
+      &self.delay_line,
+      params.size,
+      time,
+      density as f64,
+      params.speed as f64,
+      params.stretch as f64,
+    )?;
+    Some(self.mix_output(
+      input,
+      grains_out,
+      grains_gain,
+      time,
+      recording_gain,
+      playback_gain,
+      recycle,
+      feedback,
+      dry,
+      wet,
+    ))
   }
 
   pub fn load_file(&self, file_path: String) {
@@ -172,23 +252,44 @@ impl TimeWarp {
     &mut self.filter
   }
 
-  fn write_to_delay(
+  /// Writes N samples to the delay line and mixes the output
+  #[inline(always)]
+  fn mix_output<const N: usize>(
     &mut self,
-    input: (f32, f32),
+    input: &[(f32, f32); N],
+    mut grains_out: ([f32; N], [f32; N]),
+    grains_gain: [f32; N],
     time: f32,
-    grains_out: (f32, f32),
+    recording_gain: f32,
+    playback_gain: f32,
     recycle: f32,
     feedback: f32,
-    recording_gain: f32,
-  ) {
-    let input = input.0 + input.1;
-    let grains_out = grains_out.0 + grains_out.1;
-    let delay_out = self.delay_line.read(time as f64, Interpolation::Linear);
-    let feedback = self.get_feedback(delay_out, grains_out, recycle, feedback);
-    let delay_in = self
-      .mix
-      .process(delay_out, input + feedback, recording_gain);
-    self.delay_line.write(delay_in);
+    dry: f32,
+    wet: f32,
+  ) -> [(f32, f32); N] {
+    for i in 0..N {
+      let gain_compensation = if grains_gain[i] == 0. {
+        0.
+      } else {
+        grains_gain[i].recip().sqrt()
+      };
+      grains_out.0[i] *= playback_gain * gain_compensation;
+      grains_out.1[i] *= playback_gain * gain_compensation;
+    }
+
+    let delay_out = self.delay_line.read_chunk::<N>(time as f64, 0.);
+    std::array::from_fn(|i| {
+      let grains_out = (grains_out.0[i], grains_out.1[i]);
+      let feedback =
+        self.get_feedback(delay_out[i], grains_out.0 + grains_out.1, recycle, feedback);
+      let delay_in = self.mix.process(
+        delay_out[i],
+        input[i].0 + input[i].1 + feedback,
+        recording_gain,
+      );
+      self.delay_line.write(delay_in);
+      input[i].multiply(dry).add(grains_out.multiply(wet))
+    })
   }
 
   fn get_feedback(&mut self, delay_out: f32, grains_out: f32, recycle: f32, feedback: f32) -> f32 {
