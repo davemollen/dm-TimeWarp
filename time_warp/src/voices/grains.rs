@@ -1,16 +1,21 @@
 mod grain;
-use {crate::delay_line::DelayLine, grain::Grain};
+use {
+  crate::{delay_line::DelayLine, MAX_DENSITY},
+  grain::Grain,
+};
+
+const GRAIN_COUNT: usize = MAX_DENSITY as usize + 4; // extra grains to allow for speed changes without voice stealing
 
 #[derive(Clone)]
 pub struct Grains {
-  grains: [Grain; 12], // extra grains to allow for speed changes without voice stealing
+  grains: [Grain; GRAIN_COUNT],
   gain: f32,
 }
 
 impl Grains {
   pub fn new(sample_rate: f32) -> Self {
     Self {
-      grains: [Grain::new(sample_rate); 12],
+      grains: [Grain::new(sample_rate); GRAIN_COUNT],
       gain: 1.,
     }
   }
