@@ -1,6 +1,7 @@
 use crate::{
   delay_line::{DelayLine, Interpolation},
   shared::float_ext::FloatExt,
+  CHUNK,
 };
 
 #[derive(Clone, Copy)]
@@ -8,18 +9,16 @@ pub struct Grain {
   phase: f64,
   position: f64,
   gain: (f32, f32),
-  sample_factor: f64,
   is_reversed: bool,
   is_active: bool,
 }
 
 impl Grain {
-  pub fn new(sample_rate: f32) -> Self {
+  pub fn new() -> Self {
     Self {
       phase: 0.,
       position: 0.,
       gain: (0.5, 0.5),
-      sample_factor: 1000. / sample_rate as f64,
       is_reversed: false,
       is_active: false,
     }
@@ -34,12 +33,9 @@ impl Grain {
     window_factor: f64,
     fade_factor: f64,
     fade_offset: f64,
+    position_step: f64,
   ) -> (f32, f32, f32) {
-    let speed = (if self.is_reversed {
-      1. + speed
-    } else {
-      1. - speed
-    }) * 0.5;
+    let speed = self.get_speed(speed);
     let position_a = Self::wrap(self.position) * 2.;
     let position_b = Self::wrap(self.position + 0.5) * 2.;
     let position_a_fade = Self::get_playhead_fade(position_a, fade_factor, fade_offset);
@@ -52,7 +48,7 @@ impl Grain {
       self.is_active = false;
     }
 
-    self.position += self.sample_factor / time * speed;
+    self.position += position_step * speed;
     let delay_out = Self::read_from_delay(
       delay_line,
       time,
@@ -63,6 +59,78 @@ impl Grain {
       position_b_fade,
     );
     (delay_out * self.gain.0, delay_out * self.gain.1, grain_fade)
+  }
+
+  /// Is this grain's next chunk one uninterrupted glide?
+  pub fn is_steady(&self, phase_step_size: f64, position_step: f64, speed: f64) -> bool {
+    let n = CHUNK as f64;
+    let half = self.position + 0.5;
+    let end = position_step * self.get_speed(speed) * n;
+    self.phase + phase_step_size * n < 1.
+      && self.position.floor() == (self.position + end).floor()
+      && half.floor() == (half + end).floor()
+  }
+
+  fn get_speed(&self, speed: f64) -> f64 {
+    (if self.is_reversed {
+      1. + speed
+    } else {
+      1. - speed
+    }) * 0.5
+  }
+
+  /// process() for CHUNK samples of a steady grain. Adds to `out` and `gain`; false, with nothing
+  /// changed, if it plays too close to the write head.
+  #[inline(always)]
+  pub fn add_chunk(
+    &self,
+    delay_line: &DelayLine,
+    time: f64,
+    phase_step_size: f64,
+    speed: f64,
+    window_factor: f64,
+    fade_factor: f64,
+    fade_offset: f64,
+    position_step: f64,
+    out: &mut ([f32; CHUNK], [f32; CHUNK]),
+    gain: &mut [f32; CHUNK],
+  ) -> bool {
+    let step = position_step * self.get_speed(speed) * 2.;
+    let position_a = Self::wrap(self.position) * 2.;
+    let position_b = Self::wrap(self.position + 0.5) * 2.;
+    let (Some((ax, ay, am)), Some((bx, by, bm))) = (
+      delay_line.read_chunk(position_a * time, step * time),
+      delay_line.read_chunk(position_b * time, step * time),
+    ) else {
+      return false;
+    };
+
+    let grain_in = (self.phase * window_factor) as f32;
+    let grain_out = ((1. - self.phase) * window_factor) as f32;
+    let grain_step = (phase_step_size * window_factor) as f32;
+    let head_in = (position_a * fade_factor) as f32;
+    let head_out = ((fade_offset - position_a) * fade_factor) as f32;
+    let head_step = (step * fade_factor) as f32;
+    for i in 0..CHUNK {
+      let n = i as f32;
+      let grain_fade = ((grain_in + n * grain_step).min(1.) * (grain_out - n * grain_step).min(1.))
+        .cubic_spline_curve();
+      let a_fade = ((head_in + n * head_step).min(1.)
+        * (head_out - n * head_step).min(1.).max(0.))
+      .cubic_spline_curve();
+      let a = ax[i] + (ay[i] - ax[i]) * am[i];
+      let b = bx[i] + (by[i] - bx[i]) * bm[i];
+      let sound = a * a_fade.min(grain_fade) + b * (1. - a_fade).min(grain_fade);
+      out.0[i] += sound * self.gain.0;
+      out.1[i] += sound * self.gain.1;
+      gain[i] += grain_fade;
+    }
+    true
+  }
+
+  pub fn advance_chunk(&mut self, phase_step_size: f64, position_step: f64, speed: f64) {
+    self.position += position_step * self.get_speed(speed) * CHUNK as f64;
+    self.phase += phase_step_size * CHUNK as f64;
   }
 
   pub fn reset(&mut self) {

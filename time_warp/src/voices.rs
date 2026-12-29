@@ -7,7 +7,7 @@ use {
     delay_line::DelayLine,
     notes::{ADSRStage, Note},
     shared::float_ext::FloatExt,
-    CENTER_GRAIN_DURATION, FADE_TIME, MAX_DENSITY, MAX_VOICE_COUNT, MIN_DELAY_TIME, MIN_DENSITY,
+    CENTER_GRAIN_DURATION, CHUNK, FADE_TIME, MAX_DENSITY, MAX_VOICE_COUNT, MIN_DELAY_TIME, MIN_DENSITY,
   },
   adsr::ADSR,
   grain_trigger::GrainTrigger,
@@ -15,7 +15,48 @@ use {
   start_position_phasor::StartPositionPhasor,
 };
 
+/// Everything that only depends on size, time and density: seven divisions that would
+/// otherwise be done for every sample, while the knobs mostly stand still.
+#[derive(Clone, Copy, Default)]
+struct Timing {
+  size: f32,
+  time: f32,
+  density: f64,
+  phase_step_size: f64,
+  window_factor: f64,
+  fade_factor: f64,
+  fade_offset: f64,
+  freq: f64,
+  trigger_freq: f64,
+  position_step: f64,
+}
+
+impl Timing {
+  fn new(size: f32, time: f32, density: f64, sample_rate: f64) -> Self {
+    let grain_duration = Voices::map_size_to_grain_duration(size, time);
+    let normalized_density = (density - MIN_DENSITY) / (MAX_DENSITY - MIN_DENSITY);
+    let extended_grain_duration = grain_duration + FADE_TIME * (1. - normalized_density);
+    let min_window_factor = 2.;
+    let max_window_factor = extended_grain_duration / FADE_TIME;
+    let fade_factor = time as f64 / FADE_TIME;
+
+    Self {
+      size,
+      time,
+      density,
+      phase_step_size: extended_grain_duration.mstosamps(sample_rate).recip(),
+      window_factor: max_window_factor.mix(min_window_factor, normalized_density),
+      fade_factor,
+      fade_offset: fade_factor.recip() + 1.,
+      freq: 1000. / time as f64,
+      trigger_freq: 1000. / grain_duration * density,
+      position_step: 1000. / sample_rate / time as f64,
+    }
+  }
+}
+
 pub struct Voices {
+  timing: Timing,
   grains: Vec<Grains>,
   adsrs: Vec<ADSR>,
   phasors: Vec<StartPositionPhasor>,
@@ -27,7 +68,8 @@ pub struct Voices {
 impl Voices {
   pub fn new(sample_rate: f32) -> Self {
     Self {
-      grains: vec![Grains::new(sample_rate); MAX_VOICE_COUNT],
+      timing: Timing::default(),
+      grains: vec![Grains::new(); MAX_VOICE_COUNT],
       adsrs: vec![ADSR::new(sample_rate, 5.); MAX_VOICE_COUNT],
       phasors: vec![StartPositionPhasor::new(sample_rate); MAX_VOICE_COUNT],
       grain_triggers: vec![GrainTrigger::new(sample_rate); MAX_VOICE_COUNT],
@@ -73,17 +115,20 @@ impl Voices {
     should_reset_playback: bool,
     phase_offset: f32,
   ) -> ((f32, f32), f32) {
-    let grain_duration = Self::map_size_to_grain_duration(size, time);
-    let normalized_density = (density - MIN_DENSITY) / (MAX_DENSITY - MIN_DENSITY);
-    let extended_grain_duration = grain_duration + FADE_TIME * (1. - normalized_density);
-    let phase_step_size = extended_grain_duration.mstosamps(self.sample_rate).recip();
-    let min_window_factor = 2.;
-    let max_window_factor = extended_grain_duration / FADE_TIME;
-    let window_factor = max_window_factor.mix(min_window_factor, normalized_density);
-    let fade_factor = time as f64 / FADE_TIME;
-    let fade_offset = fade_factor.recip() + 1.;
+    if size != self.timing.size || time != self.timing.time || density != self.timing.density {
+      self.timing = Timing::new(size, time, density, self.sample_rate);
+    }
+    let Timing {
+      phase_step_size,
+      window_factor,
+      fade_factor,
+      fade_offset,
+      freq,
+      trigger_freq,
+      position_step,
+      ..
+    } = self.timing;
     let is_in_granular_mode = size < 1. || density > 1.;
-    let freq = 1000. / time as f64;
 
     if midi_enabled {
       if sync_position {
@@ -111,7 +156,7 @@ impl Voices {
               }
               let speed = speed * adsr.get_speed();
               let gain = adsr.process(note, attack, decay, sustain, release);
-              let trigger = grain_trigger.process(grain_duration, density, reset);
+              let trigger = grain_trigger.process(trigger_freq, reset);
               let grains_out = grains.process(
                 delay_line,
                 trigger,
@@ -126,6 +171,7 @@ impl Voices {
                 window_factor,
                 fade_factor,
                 fade_offset,
+                position_step,
               );
               (
                 (
@@ -157,7 +203,7 @@ impl Voices {
                 grains.reset();
               }
               let start_position_phase = phasor.process(freq, speed, stretch, is_in_granular_mode);
-              let trigger = grain_trigger.process(grain_duration, density, reset);
+              let trigger = grain_trigger.process(trigger_freq, reset);
               let grains_out = grains.process(
                 delay_line,
                 trigger,
@@ -172,6 +218,7 @@ impl Voices {
                 window_factor,
                 fade_factor,
                 fade_offset,
+                position_step,
               );
               (
                 (
@@ -189,7 +236,7 @@ impl Voices {
         self.grains[0].reset();
       }
       let start_position_phase = self.phasors[0].process(freq, speed, stretch, is_in_granular_mode);
-      let trigger = self.grain_triggers[0].process(grain_duration, density, should_reset_playback);
+      let trigger = self.grain_triggers[0].process(trigger_freq, should_reset_playback);
       let grains_out = self.grains[0].process(
         delay_line,
         trigger,
@@ -204,9 +251,44 @@ impl Voices {
         window_factor,
         fade_factor,
         fade_offset,
+        position_step,
       );
       ((grains_out.0, grains_out.1), self.grains[0].get_gain())
     }
+  }
+
+  /// process() for CHUNK samples without MIDI, with every knob standing still and no grain
+  /// starting or ending. None, with nothing changed, if that does not hold.
+  pub fn process_chunk(
+    &mut self,
+    delay_line: &DelayLine,
+    size: f32,
+    time: f32,
+    density: f64,
+    speed: f64,
+    stretch: f64,
+  ) -> Option<(([f32; CHUNK], [f32; CHUNK]), [f32; CHUNK])> {
+    if size != self.timing.size || time != self.timing.time || density != self.timing.density {
+      return None;
+    }
+    let t = self.timing;
+    let mut trigger = self.grain_triggers[0].clone();
+    if !trigger.try_advance(t.trigger_freq, CHUNK) {
+      return None;
+    }
+    let result = self.grains[0].process_chunk(
+      delay_line,
+      time,
+      t.phase_step_size,
+      speed,
+      t.window_factor,
+      t.fade_factor,
+      t.fade_offset,
+      t.position_step,
+    )?;
+    self.grain_triggers[0] = trigger;
+    self.phasors[0].advance(t.freq, speed, stretch, size < 1. || density > 1., CHUNK);
+    Some(result)
   }
 
   fn map_size_to_grain_duration(size: f32, time: f32) -> f64 {

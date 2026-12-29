@@ -1,4 +1,7 @@
-use std::{f32::consts::PI, mem};
+use {
+  crate::CHUNK,
+  std::{f32::consts::PI, mem},
+};
 
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
@@ -37,6 +40,35 @@ impl DelayLine {
       Interpolation::Cubic => self.cubic_interp(time),
       Interpolation::Spline => self.spline_interp(time),
     }
+  }
+
+  /// CHUNK linear reads: `time` is the first, in ms, and moves by `step` for every sample.
+  /// None if one of them needs a sample that is only written during the chunk.
+  #[inline(always)]
+  pub fn read_chunk(&self, time: f64, step: f64) -> Option<([f32; CHUNK], [f32; CHUNK], [f32; CHUNK])> {
+    let start = self.mstosamps(time);
+    let step = self.mstosamps(step);
+    let end = start + step * (CHUNK - 1) as f64;
+    let (nearest, furthest) = ((CHUNK + 1) as f64, self.buffer.len() as f64);
+    if !(start.min(end) >= nearest && start.max(end) < furthest) {
+      return None;
+    }
+
+    // 32.32 fixed point
+    const ONE: f64 = 4294967296.;
+    let mut pointer = (((self.write_pointer + self.buffer.len()) as f64 - start) * ONE) as u64;
+    let increment = ((1. - step) * ONE) as i64 as u64;
+    let buffer = &self.buffer[..];
+    let wrap = buffer.len() - 1;
+    let (mut x, mut y, mut mix) = ([0.; CHUNK], [0.; CHUNK], [0.; CHUNK]);
+    for i in 0..CHUNK {
+      let index = (pointer >> 32) as usize;
+      x[i] = buffer[index & wrap];
+      y[i] = buffer[(index + 1) & wrap];
+      mix[i] = ((pointer as u32) >> 8) as i32 as f32 * (1. / 16777216.);
+      pointer = pointer.wrapping_add(increment);
+    }
+    Some((x, y, mix))
   }
 
   pub fn write(&mut self, value: f32) {

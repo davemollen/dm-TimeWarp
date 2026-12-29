@@ -33,6 +33,8 @@ pub const MIN_DENSITY: f64 = 1.;
 pub const MAX_DENSITY: f64 = 16.;
 pub const CENTER_GRAIN_DURATION: f32 = 500.;
 pub const MAX_VOICE_COUNT: usize = 8;
+/// Samples worked out together while nothing changes
+pub(crate) const CHUNK: usize = 16;
 
 pub struct TimeWarp {
   delay_line: DelayLine,
@@ -144,6 +146,99 @@ impl TimeWarp {
     params.settle();
 
     output
+  }
+
+  /// process() for a whole block: CHUNK samples at a time where it can, one by one where it cannot.
+  /// `output` gets each input sample with its result.
+  pub fn process_block(
+    &mut self,
+    input: impl Iterator<Item = (f32, f32)>,
+    mut output: impl FnMut((f32, f32), (f32, f32)),
+    params: &mut Params,
+    notes: &mut Vec<Note>,
+  ) {
+    let mut chunk = [(0., 0.); CHUNK];
+    let mut filled = 0;
+    for sample in input {
+      chunk[filled] = sample;
+      filled += 1;
+      if filled == CHUNK {
+        filled = 0;
+        if !self.process_chunk(&chunk, &mut output, params) {
+          for sample in chunk {
+            output(sample, self.process(sample, params, notes));
+          }
+        }
+      }
+    }
+    for sample in &chunk[..filled] {
+      output(*sample, self.process(*sample, params, notes));
+    }
+  }
+
+  fn process_chunk(
+    &mut self,
+    input: &[(f32, f32); CHUNK],
+    output: &mut impl FnMut((f32, f32), (f32, f32)),
+    params: &Params,
+  ) -> bool {
+    if params.midi_enabled || params.should_reset_playback || params.should_reset_start_offset {
+      return false;
+    }
+    let (Some(density), Some(recording_gain), Some(playback_gain), Some(time)) = (
+      params.density.settled(),
+      params.recording_gain.settled(),
+      params.playback_gain.settled(),
+      params.time.settled(),
+    ) else {
+      return false;
+    };
+    let (Some(recycle), Some(feedback), Some(dry), Some(wet)) = (
+      params.recycle.settled(),
+      params.feedback.settled(),
+      params.dry.settled(),
+      params.wet.settled(),
+    ) else {
+      return false;
+    };
+    let Some((x, y, mix)) = self.delay_line.read_chunk(time as f64, 0.) else {
+      return false;
+    };
+    let Some((mut grains, gain)) = self.voices.process_chunk(
+      &self.delay_line,
+      params.size,
+      time,
+      density as f64,
+      params.speed as f64,
+      params.stretch as f64,
+    ) else {
+      return false;
+    };
+
+    for i in 0..CHUNK {
+      let compensation = if gain[i] == 0. {
+        0.
+      } else {
+        gain[i].recip().sqrt()
+      };
+      grains.0[i] *= playback_gain * compensation;
+      grains.1[i] *= playback_gain * compensation;
+    }
+    for i in 0..CHUNK {
+      let grains_out = (grains.0[i], grains.1[i]);
+      let delay_out = x[i] + (y[i] - x[i]) * mix[i];
+      let feedback = self.get_feedback(delay_out, grains_out.0 + grains_out.1, recycle, feedback);
+      let delay_in =
+        self
+          .mix
+          .process(delay_out, input[i].0 + input[i].1 + feedback, recording_gain);
+      self.delay_line.write(delay_in);
+      output(
+        input[i],
+        input[i].multiply(dry).add(grains_out.multiply(wet)),
+      );
+    }
+    true
   }
 
   pub fn load_file(&self, file_path: String) {

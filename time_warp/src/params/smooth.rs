@@ -30,6 +30,14 @@ impl LinearSmooth {
   }
 }
 
+impl LinearSmooth {
+  /// The value, if it is not moving
+  #[inline(always)]
+  pub fn settled(&self) -> Option<f32> {
+    (self.step_counter == 0).then_some(self.target)
+  }
+}
+
 impl Smoother for LinearSmooth {
   fn reset(&mut self, target: f32) {
     self.current = target;
@@ -104,6 +112,8 @@ pub struct CascadedExponentialSmooth {
   pub target: f32,
   b1: f32,
   is_active: bool,
+  /// The last steps are too small for an f32: it will get no closer to the target
+  is_stuck: bool,
 }
 
 impl CascadedExponentialSmooth {
@@ -114,7 +124,16 @@ impl CascadedExponentialSmooth {
       target: 0.,
       b1: (-TAU * frequency * sample_rate.recip()).exp(),
       is_active: false,
+      is_stuck: false,
     }
+  }
+}
+
+impl CascadedExponentialSmooth {
+  /// The value, if it is not moving
+  #[inline(always)]
+  pub fn settled(&self) -> Option<f32> {
+    (!self.is_active || self.is_stuck).then_some(self.current2)
   }
 }
 
@@ -124,9 +143,11 @@ impl Smoother for CascadedExponentialSmooth {
     self.current2 = target;
     self.target = target;
     self.is_active = false;
+    self.is_stuck = false;
   }
 
   fn set_target(&mut self, target: f32) {
+    self.is_stuck &= target == self.target;
     self.target = target;
     self.is_active = self.current2 != self.target;
   }
@@ -134,10 +155,12 @@ impl Smoother for CascadedExponentialSmooth {
   fn next(&mut self) -> f32 {
     if self.is_active {
       let a0 = 1.0 - self.b1;
+      let previous = (self.current1, self.current2);
 
       self.current1 = self.target * a0 + self.current1 * self.b1;
       self.current2 = self.current1 * a0 + self.current2 * self.b1;
 
+      self.is_stuck = previous == (self.current1, self.current2);
       if (self.current2 - self.target).abs() <= f32::EPSILON {
         self.current1 = self.target;
         self.current2 = self.target;
