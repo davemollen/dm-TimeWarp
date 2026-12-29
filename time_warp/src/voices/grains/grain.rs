@@ -1,8 +1,4 @@
-use crate::{
-  delay_line::{DelayLine, Interpolation},
-  shared::float_ext::FloatExt,
-  CHUNK,
-};
+use crate::{delay_line::DelayLine, shared::float_ext::FloatExt, voices::Timing};
 
 #[derive(Clone, Copy)]
 pub struct Grain {
@@ -24,113 +20,73 @@ impl Grain {
     }
   }
 
-  pub fn process(
+  /// Can the next N samples be played in one go? Not if the grain ends, one of its playheads
+  /// jumps or it plays too close to the write head.
+  pub fn has_chunk<const N: usize>(
+    &self,
+    delay_line: &DelayLine,
+    time: f64,
+    speed: f64,
+    timing: &Timing,
+  ) -> bool {
+    let step = timing.position_step * self.get_speed(speed);
+    let end = self.position + step * N as f64;
+    let (position_a, position_b) = self.get_positions();
+    self.phase + timing.phase_step_size * (N as f64) < 1.
+      && self.position.floor() == end.floor()
+      && (self.position + 0.5).floor() == (end + 0.5).floor()
+      && delay_line.has_chunk::<N>(position_a * time, step * 2. * time)
+      && delay_line.has_chunk::<N>(position_b * time, step * 2. * time)
+  }
+
+  /// Adds the next N samples to `out` and their fades to `gain`
+  #[inline(always)]
+  pub fn process<const N: usize>(
     &mut self,
     delay_line: &DelayLine,
     time: f64,
-    phase_step_size: f64,
     speed: f64,
-    window_factor: f64,
-    fade_factor: f64,
-    fade_offset: f64,
-    position_step: f64,
-  ) -> (f32, f32, f32) {
-    let speed = self.get_speed(speed);
-    let position_a = Self::wrap(self.position) * 2.;
-    let position_b = Self::wrap(self.position + 0.5) * 2.;
-    let position_a_fade = Self::get_playhead_fade(position_a, fade_factor, fade_offset);
-    let position_b_fade = 1. - position_a_fade;
-    let grain_fade = self.get_grain_fade(window_factor);
-    let next_phase = self.phase + phase_step_size;
+    timing: &Timing,
+    out: &mut ([f32; N], [f32; N]),
+    gain: &mut [f32; N],
+  ) {
+    let Timing {
+      phase_step_size,
+      window_factor,
+      fade_factor,
+      fade_offset,
+      position_step,
+      ..
+    } = *timing;
+    let step = position_step * self.get_speed(speed);
+    let (position_a, position_b) = self.get_positions();
+    let a = delay_line.read_chunk::<N>(position_a * time, step * 2. * time);
+    let b = delay_line.read_chunk::<N>(position_b * time, step * 2. * time);
+
+    let grain_in = (self.phase * window_factor) as f32;
+    let grain_out = ((1. - self.phase) * window_factor) as f32;
+    let grain_step = (phase_step_size * window_factor) as f32;
+    let a_in = (position_a * fade_factor) as f32;
+    let a_out = ((fade_offset - position_a) * fade_factor) as f32;
+    let a_step = (step * 2. * fade_factor) as f32;
+    for i in 0..N {
+      let n = i as f32;
+      let grain_fade = Self::get_fade(grain_in + n * grain_step, grain_out - n * grain_step);
+      let a_fade = Self::get_fade(a_in + n * a_step, a_out - n * a_step);
+      // take the minimum of both fades to prevent audible decreasing gain
+      let delay_out = a[i] * a_fade.min(grain_fade) + b[i] * (1. - a_fade).min(grain_fade);
+      out.0[i] += delay_out * self.gain.0;
+      out.1[i] += delay_out * self.gain.1;
+      gain[i] += grain_fade;
+    }
+
+    self.position += step * N as f64;
+    let next_phase = self.phase + phase_step_size * N as f64;
     if next_phase < 1. {
       self.phase = next_phase;
     } else {
       self.is_active = false;
     }
-
-    self.position += position_step * speed;
-    let delay_out = Self::read_from_delay(
-      delay_line,
-      time,
-      position_a,
-      position_b,
-      grain_fade,
-      position_a_fade,
-      position_b_fade,
-    );
-    (delay_out * self.gain.0, delay_out * self.gain.1, grain_fade)
-  }
-
-  /// Is this grain's next chunk one uninterrupted glide?
-  pub fn is_steady(&self, phase_step_size: f64, position_step: f64, speed: f64) -> bool {
-    let n = CHUNK as f64;
-    let half = self.position + 0.5;
-    let end = position_step * self.get_speed(speed) * n;
-    self.phase + phase_step_size * n < 1.
-      && self.position.floor() == (self.position + end).floor()
-      && half.floor() == (half + end).floor()
-  }
-
-  fn get_speed(&self, speed: f64) -> f64 {
-    (if self.is_reversed {
-      1. + speed
-    } else {
-      1. - speed
-    }) * 0.5
-  }
-
-  /// process() for CHUNK samples of a steady grain. Adds to `out` and `gain`; false, with nothing
-  /// changed, if it plays too close to the write head.
-  #[inline(always)]
-  pub fn add_chunk(
-    &self,
-    delay_line: &DelayLine,
-    time: f64,
-    phase_step_size: f64,
-    speed: f64,
-    window_factor: f64,
-    fade_factor: f64,
-    fade_offset: f64,
-    position_step: f64,
-    out: &mut ([f32; CHUNK], [f32; CHUNK]),
-    gain: &mut [f32; CHUNK],
-  ) -> bool {
-    let step = position_step * self.get_speed(speed) * 2.;
-    let position_a = Self::wrap(self.position) * 2.;
-    let position_b = Self::wrap(self.position + 0.5) * 2.;
-    let (Some((ax, ay, am)), Some((bx, by, bm))) = (
-      delay_line.read_chunk(position_a * time, step * time),
-      delay_line.read_chunk(position_b * time, step * time),
-    ) else {
-      return false;
-    };
-
-    let grain_in = (self.phase * window_factor) as f32;
-    let grain_out = ((1. - self.phase) * window_factor) as f32;
-    let grain_step = (phase_step_size * window_factor) as f32;
-    let head_in = (position_a * fade_factor) as f32;
-    let head_out = ((fade_offset - position_a) * fade_factor) as f32;
-    let head_step = (step * fade_factor) as f32;
-    for i in 0..CHUNK {
-      let n = i as f32;
-      let grain_fade = ((grain_in + n * grain_step).min(1.) * (grain_out - n * grain_step).min(1.))
-        .cubic_spline_curve();
-      let a_fade = ((head_in + n * head_step).min(1.)
-        * (head_out - n * head_step).min(1.).max(0.))
-      .cubic_spline_curve();
-      let a = ax[i] + (ay[i] - ax[i]) * am[i];
-      let b = bx[i] + (by[i] - bx[i]) * bm[i];
-      let sound = a * a_fade.min(grain_fade) + b * (1. - a_fade).min(grain_fade);
-      out.0[i] += sound * self.gain.0;
-      out.1[i] += sound * self.gain.1;
-      gain[i] += grain_fade;
-    }
-    true
-  }
-
-  pub fn advance_chunk(&mut self, phase_step_size: f64, position_step: f64, speed: f64) {
-    self.position += position_step * self.get_speed(speed) * CHUNK as f64;
-    self.phase += phase_step_size * CHUNK as f64;
   }
 
   pub fn reset(&mut self) {
@@ -157,41 +113,28 @@ impl Grain {
     self.set_panning(stereo);
   }
 
-  fn read_from_delay(
-    delay_line: &DelayLine,
-    time: f64,
-    position_a: f64,
-    position_b: f64,
-    grain_fade: f32,
-    position_a_fade: f32,
-    position_b_fade: f32,
-  ) -> f32 {
-    let time_a = position_a * time;
-    let time_b = position_b * time;
-
-    delay_line
-        .read(time_a, Interpolation::Linear)
-         * position_a_fade.min(grain_fade) // take the minimum of both fades to prevent audible decreasing gain
-         + delay_line
-            .read(time_b, Interpolation::Linear)
-            * position_b_fade.min(grain_fade)
-  }
-
   pub fn is_active(&self) -> bool {
     self.is_active
   }
 
-  fn get_grain_fade(&self, window_factor: f64) -> f32 {
-    let fade_in = (self.phase * window_factor).min(1.);
-    let fade_out = ((1. - self.phase) * window_factor).min(1.);
-    let fade = fade_in * fade_out;
-    fade.cubic_spline_curve() as f32
+  fn get_speed(&self, speed: f64) -> f64 {
+    (if self.is_reversed {
+      1. + speed
+    } else {
+      1. - speed
+    }) * 0.5
   }
 
-  fn get_playhead_fade(position: f64, fade_factor: f64, fade_offset: f64) -> f32 {
-    let fade =
-      (position * fade_factor).min(1.) * ((fade_offset - position) * fade_factor).clamp(0., 1.);
-    fade.cubic_spline_curve() as f32
+  fn get_positions(&self) -> (f64, f64) {
+    (
+      Self::wrap(self.position) * 2.,
+      Self::wrap(self.position + 0.5) * 2.,
+    )
+  }
+
+  #[inline(always)]
+  fn get_fade(fade_in: f32, fade_out: f32) -> f32 {
+    (fade_in.min(1.) * fade_out.min(1.).max(0.)).cubic_spline_curve()
   }
 
   fn wrap(x: f64) -> f64 {

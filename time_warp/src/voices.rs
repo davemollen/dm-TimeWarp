@@ -7,7 +7,8 @@ use {
     delay_line::DelayLine,
     notes::{ADSRStage, Note},
     shared::float_ext::FloatExt,
-    CENTER_GRAIN_DURATION, CHUNK, FADE_TIME, MAX_DENSITY, MAX_VOICE_COUNT, MIN_DELAY_TIME, MIN_DENSITY,
+    CENTER_GRAIN_DURATION, CHUNK, FADE_TIME, MAX_DENSITY, MAX_VOICE_COUNT, MIN_DELAY_TIME,
+    MIN_DENSITY,
   },
   adsr::ADSR,
   grain_trigger::GrainTrigger,
@@ -118,16 +119,10 @@ impl Voices {
     if size != self.timing.size || time != self.timing.time || density != self.timing.density {
       self.timing = Timing::new(size, time, density, self.sample_rate);
     }
+    let timing = self.timing;
     let Timing {
-      phase_step_size,
-      window_factor,
-      fade_factor,
-      fade_offset,
-      freq,
-      trigger_freq,
-      position_step,
-      ..
-    } = self.timing;
+      freq, trigger_freq, ..
+    } = timing;
     let is_in_granular_mode = size < 1. || density > 1.;
 
     if midi_enabled {
@@ -165,13 +160,9 @@ impl Voices {
                 stereo,
                 time,
                 start_position_phase,
-                phase_step_size,
                 speed,
                 stretch < 0.,
-                window_factor,
-                fade_factor,
-                fade_offset,
-                position_step,
+                &timing,
               );
               (
                 (
@@ -212,13 +203,9 @@ impl Voices {
                 stereo,
                 time,
                 start_position_phase,
-                phase_step_size,
                 speed,
                 stretch < 0.,
-                window_factor,
-                fade_factor,
-                fade_offset,
-                position_step,
+                &timing,
               );
               (
                 (
@@ -245,13 +232,9 @@ impl Voices {
         stereo,
         time,
         start_position_phase,
-        phase_step_size,
         speed,
         stretch < 0.,
-        window_factor,
-        fade_factor,
-        fade_offset,
-        position_step,
+        &timing,
       );
       ((grains_out.0, grains_out.1), self.grains[0].get_gain())
     }
@@ -271,23 +254,20 @@ impl Voices {
     if size != self.timing.size || time != self.timing.time || density != self.timing.density {
       return None;
     }
-    let t = self.timing;
+    let timing = self.timing;
     let mut trigger = self.grain_triggers[0].clone();
-    if !trigger.try_advance(t.trigger_freq, CHUNK) {
+    if !trigger.try_advance(timing.trigger_freq, CHUNK) {
       return None;
     }
-    let result = self.grains[0].process_chunk(
-      delay_line,
-      time,
-      t.phase_step_size,
-      speed,
-      t.window_factor,
-      t.fade_factor,
-      t.fade_offset,
-      t.position_step,
-    )?;
+    let result = self.grains[0].process_chunk(delay_line, time, speed, &timing)?;
     self.grain_triggers[0] = trigger;
-    self.phasors[0].advance(t.freq, speed, stretch, size < 1. || density > 1., CHUNK);
+    self.phasors[0].advance(
+      timing.freq,
+      speed,
+      stretch,
+      size < 1. || density > 1.,
+      CHUNK,
+    );
     Some(result)
   }
 

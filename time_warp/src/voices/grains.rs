@@ -1,5 +1,6 @@
 mod grain;
 use {
+  super::Timing,
   crate::{delay_line::DelayLine, CHUNK, MAX_DENSITY},
   grain::Grain,
 };
@@ -37,13 +38,9 @@ impl Grains {
     stereo: f32,
     time: f32,
     start_position_phase: f32,
-    phase_step_size: f64,
     speed: f64,
     is_reversed: bool,
-    window_factor: f64,
-    fade_factor: f64,
-    fade_offset: f64,
-    position_step: f64,
+    timing: &Timing,
   ) -> (f32, f32) {
     if trigger {
       let inactive_grain = self.grains.iter_mut().find(|grain| !grain.is_active());
@@ -55,75 +52,41 @@ impl Grains {
       }
     }
 
-    let (grains_left, grains_right, gain) = self
-      .grains
-      .iter_mut()
-      .filter(|grain| grain.is_active())
-      .fold(
-        (0., 0., 0.),
-        |(left_output, right_output, acc_gain), grain| {
-          let (left_grain, right_grain, grain_gain) = grain.process(
-            delay_line,
-            time as f64,
-            phase_step_size,
-            speed,
-            window_factor,
-            fade_factor,
-            fade_offset,
-            position_step,
-          );
-          (
-            left_output + left_grain,
-            right_output + right_grain,
-            acc_gain + grain_gain,
-          )
-        },
-      );
-
-    self.gain = gain;
-
-    (grains_left, grains_right)
+    let ((left, right), _) = self.process_grains::<1>(delay_line, time, speed, timing);
+    (left[0], right[0])
   }
 
-  /// process() for CHUNK samples in which no grain starts or ends: the sound and its gain.
+  /// process() for CHUNK samples in which no grain starts: the sound and its gain.
   /// None, with nothing changed, if a grain has to go sample by sample.
   pub fn process_chunk(
     &mut self,
     delay_line: &DelayLine,
     time: f32,
-    phase_step_size: f64,
     speed: f64,
-    window_factor: f64,
-    fade_factor: f64,
-    fade_offset: f64,
-    position_step: f64,
+    timing: &Timing,
   ) -> Option<(([f32; CHUNK], [f32; CHUNK]), [f32; CHUNK])> {
-    let mut out = ([0.; CHUNK], [0.; CHUNK]);
-    let mut gain = [0.; CHUNK];
-    let active = || self.grains.iter().filter(|grain| grain.is_active());
-    if !active().all(|grain| grain.is_steady(phase_step_size, position_step, speed)) {
-      return None;
-    }
-    for grain in active() {
-      if !grain.add_chunk(
-        delay_line,
-        time as f64,
-        phase_step_size,
-        speed,
-        window_factor,
-        fade_factor,
-        fade_offset,
-        position_step,
-        &mut out,
-        &mut gain,
-      ) {
-        return None;
-      }
-    }
+    self
+      .grains
+      .iter()
+      .filter(|grain| grain.is_active())
+      .all(|grain| grain.has_chunk::<CHUNK>(delay_line, time as f64, speed, timing))
+      .then(|| self.process_grains(delay_line, time, speed, timing))
+  }
+
+  #[inline(always)]
+  fn process_grains<const N: usize>(
+    &mut self,
+    delay_line: &DelayLine,
+    time: f32,
+    speed: f64,
+    timing: &Timing,
+  ) -> (([f32; N], [f32; N]), [f32; N]) {
+    let mut out = ([0.; N], [0.; N]);
+    let mut gain = [0.; N];
     for grain in self.grains.iter_mut().filter(|grain| grain.is_active()) {
-      grain.advance_chunk(phase_step_size, position_step, speed);
+      grain.process(delay_line, time as f64, speed, timing, &mut out, &mut gain);
     }
-    self.gain = gain[CHUNK - 1];
-    Some((out, gain))
+    self.gain = gain[N - 1];
+    (out, gain)
   }
 }
